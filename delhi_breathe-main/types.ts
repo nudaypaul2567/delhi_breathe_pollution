@@ -1,10 +1,17 @@
-
 export interface Site {
   id: number;
   name: string;
   lat: number;
   lng: number;
-  pollutionLevel: number; // 0-500 scale
+  pollutionLevel: number;
+  /** Real NO2 average from training data (µg/m³) */
+  no2Avg: number;
+  /** Real O3 average from training data (µg/m³) */
+  o3Avg: number;
+  /** Real NO2 standard deviation from training data */
+  no2Std: number;
+  /** Real O3 standard deviation from training data */
+  o3Std: number;
 }
 
 export interface Model {
@@ -15,6 +22,9 @@ export interface Model {
   r2: number;
   mae: number;
   description: string;
+  inferenceMs?: number;
+  stability?: number;
+  energyScore?: number;
 }
 
 export type Granularity = '1h' | '6h' | '1d' | '1w' | '1m';
@@ -25,23 +35,44 @@ export interface ChatMessage {
   text: string;
 }
 
-// --- FEATURE ENGINEERING SPECIFIC TYPES ---
+export interface ForecastPoint {
+  time: string;
+  predicted_NO2: number | null;
+  predicted_O3: number | null;
+}
 
-export type NodeType = 
-  | 'source' 
-  | 'cleaning' 
-  | 'transform' 
-  | 'temporal' 
-  | 'aggregation' 
-  | 'model' 
+export interface ForecastRecord extends ForecastPoint {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  O3_forecast: number | null;
+  NO2_forecast: number | null;
+  T_forecast: number | null;
+  q_forecast: number | null;
+  u_forecast: number | null;
+  v_forecast: number | null;
+  w_forecast: number | null;
+}
+
+export interface ForecastBounds {
+  min_date: string | null;
+  max_date: string | null;
+}
+
+export type NodeType =
+  | 'source'
+  | 'cleaning'
+  | 'transform'
+  | 'temporal'
+  | 'aggregation'
+  | 'model'
   | 'output';
 
 export interface NodePosition {
   x: number;
   y: number;
 }
-
-// Config Schemas based on Spec Section II.B
 
 export interface SourceConfig {
   source_name: string;
@@ -54,7 +85,7 @@ export interface CleaningConfig {
   operation: 'drop_na' | 'fill_na' | 'clip_outliers' | 'remove_duplicates';
   strategy?: 'mean' | 'median' | 'forward_fill' | 'zero' | 'drop' | null;
   threshold?: number | null;
-  columns?: string[]; // Target columns
+  columns?: string[];
 }
 
 export interface TransformConfig {
@@ -103,13 +134,13 @@ export interface OutputConfig {
   columns?: string[];
 }
 
-export type NodeConfig = 
-  | SourceConfig 
-  | CleaningConfig 
-  | TransformConfig 
-  | TemporalConfig 
-  | AggregationConfig 
-  | ModelConfig 
+export type NodeConfig =
+  | SourceConfig
+  | CleaningConfig
+  | TransformConfig
+  | TemporalConfig
+  | AggregationConfig
+  | ModelConfig
   | OutputConfig;
 
 export interface Node {
@@ -118,14 +149,14 @@ export interface Node {
   label: string;
   description: string;
   position: NodePosition;
-  connect_from: string[]; // Array of source node IDs
+  connect_from: string[];
   config: NodeConfig;
 }
 
 export interface Edge {
   id: string;
-  source: string; // Node ID
-  target: string; // Node ID
+  source: string;
+  target: string;
 }
 
 export interface PipelineSchema {

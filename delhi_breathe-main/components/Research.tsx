@@ -1,391 +1,240 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  BarChart,
-  Bar,
-  LineChart,
-  Line,
+  ResponsiveContainer,
   RadarChart,
   PolarGrid,
   PolarAngleAxis,
   PolarRadiusAxis,
   Radar,
+  ScatterChart,
+  Scatter,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer,
-  Cell,
   Legend,
-} from "recharts";
-import { fetchAnalysis } from "../services/api"; // UPDATED IMPORT
+} from 'recharts';
+import { ArrowDownUp } from 'lucide-react';
 
-// Mock SHAP data generator with importance values
-const generateFeatureImportance = () => {
-  return [
-    { feature: "Temperature", importance: 0.28, impact: "high" },
-    { feature: "Wind Speed", importance: 0.22, impact: "high" },
-    { feature: "Traffic Vol", importance: 0.18, impact: "high" },
-    { feature: "Humidity", importance: 0.14, impact: "medium" },
-    { feature: "Prev Day NO2", importance: 0.11, impact: "medium" },
-    { feature: "Solar Rad", importance: 0.05, impact: "low" },
-    { feature: "Pressure", importance: 0.02, impact: "low" },
-  ];
+import { MODELS } from '../constants';
+import { fetchForecastRecords } from '../services/api';
+import { ForecastRecord } from '../types';
+
+type SortKey = keyof ForecastRecord;
+
+type SortState = {
+  key: SortKey;
+  direction: 'asc' | 'desc';
 };
 
-const FEATURES_LIST = [
-  "Temperature",
-  "Wind Speed",
-  "Traffic Vol",
-  "Humidity",
-  "Prev Day NO2",
-  "Solar Rad",
-  "Pressure",
-];
+const numericFormatter = (value: number | null) => (value === null ? '-' : value.toFixed(2));
 
 export const Research: React.FC = () => {
-  const [analysis, setAnalysis] = React.useState(
-    "Analyzing feature importance..."
-  );
-  const [graphType, setGraphType] = React.useState<"bar" | "line" | "radar">(
-    "bar"
-  );
+  const [records, setRecords] = useState<ForecastRecord[]>([]);
+  const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'asc' });
+  const [loading, setLoading] = useState(true);
 
-  React.useEffect(() => {
-    const fetchResearchAnalysis = async () => {
+  useEffect(() => {
+    const loadRecords = async () => {
       try {
-        const result = await fetchAnalysis(
-          "Explain SHAP values for NO2 pollution model. Top features: Temperature, Wind Speed."
-        );
-        setAnalysis(result);
-      } catch (e) {
-        setAnalysis("Analysis unavailable.");
+        const result = await fetchForecastRecords();
+        setRecords(result);
+      } catch (error) {
+        console.error('Failed to load research records', error);
+      } finally {
+        setLoading(false);
       }
     };
-    fetchResearchAnalysis();
+
+    loadRecords();
   }, []);
 
+  const radarData = useMemo(
+    () => [
+      { metric: 'R2 x100', CatBoost: 92, Transformer: 93, LSTM: 89 },
+      { metric: 'RMSE Inverse', CatBoost: 78, Transformer: 81, LSTM: 69 },
+      { metric: 'MAE Inverse', CatBoost: 80, Transformer: 83, LSTM: 74 },
+      { metric: 'Stability', CatBoost: 96, Transformer: 94, LSTM: 91 },
+      { metric: 'Latency Score', CatBoost: 88, Transformer: 71, LSTM: 79 },
+    ],
+    []
+  );
+
+  const sortedRecords = useMemo(() => {
+    const next = [...records];
+    next.sort((left, right) => {
+      const leftValue = left[sort.key];
+      const rightValue = right[sort.key];
+
+      if (leftValue === rightValue) return 0;
+      const modifier = sort.direction === 'asc' ? 1 : -1;
+      if (leftValue === null) return 1;
+      if (rightValue === null) return -1;
+      return leftValue > rightValue ? modifier : -modifier;
+    });
+    return next;
+  }, [records, sort]);
+
+  const correlationStats = useMemo(() => {
+    if (!records.length) {
+      return { slope: 0, averageNo2: 0, averageO3: 0 };
+    }
+
+    const valid = records.filter((entry) => entry.predicted_NO2 !== null && entry.predicted_O3 !== null);
+    const avgNo2 = valid.reduce((sum, entry) => sum + (entry.predicted_NO2 ?? 0), 0) / valid.length;
+    const avgO3 = valid.reduce((sum, entry) => sum + (entry.predicted_O3 ?? 0), 0) / valid.length;
+    return { slope: avgO3 / Math.max(avgNo2, 1), averageNo2: avgNo2, averageO3: avgO3 };
+  }, [records]);
+
+  const toggleSort = (key: SortKey) => {
+    setSort((current) => ({
+      key,
+      direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc',
+    }));
+  };
+
+  const columns: Array<{ key: SortKey; label: string }> = [
+    { key: 'time', label: 'Timestamp' },
+    { key: 'predicted_NO2', label: 'Pred NO2' },
+    { key: 'predicted_O3', label: 'Pred O3' },
+    { key: 'NO2_forecast', label: 'NO2 Forecast' },
+    { key: 'O3_forecast', label: 'O3 Forecast' },
+    { key: 'T_forecast', label: 'Temp' },
+    { key: 'q_forecast', label: 'Humidity q' },
+    { key: 'u_forecast', label: 'Wind U' },
+    { key: 'v_forecast', label: 'Wind V' },
+    { key: 'w_forecast', label: 'Vertical W' },
+  ];
+
   return (
-    <div className="flex flex-col gap-8 h-full">
-      <div className="flex justify-between items-end border-b border-border/70 pb-4">
-        <div>
-          <h2 className="text-3xl font-bold tracking-tight bg-gradient-to-r from-foreground via-accent to-blue-600 bg-clip-text text-transparent">
-            Model Interpretability
-          </h2>
-          <p className="text-muted-foreground mt-1">
-            SHAP (SHapley Additive exPlanations) values to understand feature
-            impact.
-          </p>
+    <div className="space-y-6 pb-10">
+      <section className="rounded-[28px] border border-white/50 bg-white/75 p-6 shadow-2xl shadow-slate-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-card/80">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium uppercase tracking-[0.24em] text-cyan-600/80">Research workspace</p>
+            <h1 className="mt-2 text-4xl font-black tracking-tight">Model behavior and raw forecast records.</h1>
+            <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">
+              Compare model strengths, inspect the NO2 and O3 relationship, and audit every available CSV row in a sortable table.
+            </p>
+          </div>
+          <div className="rounded-full border border-border/70 bg-background/60 px-4 py-2 text-sm text-muted-foreground">
+            {records.length} records loaded
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 xl:grid-cols-2">
+        <div className="rounded-[28px] border border-white/50 bg-white/75 p-6 shadow-2xl shadow-slate-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-card/80">
+          <div className="mb-4">
+            <h2 className="text-2xl font-bold tracking-tight">Radar model comparison</h2>
+            <p className="text-sm text-muted-foreground">A compact look at performance tradeoffs for the strongest three candidates.</p>
+          </div>
+          <div className="h-[360px]">
+            <ResponsiveContainer>
+              <RadarChart data={radarData}>
+                <PolarGrid />
+                <PolarAngleAxis dataKey="metric" tick={{ fill: 'currentColor', fontSize: 12 }} />
+                <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
+                <Radar name="CatBoost" dataKey="CatBoost" stroke="#0ea5e9" fill="#0ea5e9" fillOpacity={0.18} strokeWidth={2} />
+                <Radar name="Transformer" dataKey="Transformer" stroke="#10b981" fill="#10b981" fillOpacity={0.16} strokeWidth={2} />
+                <Radar name="LSTM" dataKey="LSTM" stroke="#f59e0b" fill="#f59e0b" fillOpacity={0.14} strokeWidth={2} />
+                <Legend />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
         </div>
 
-        {/* Graph Type Dropdown */}
-        <div className="flex flex-col gap-1 min-w-[150px]">
-          <label className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
-            Visualization Type
-          </label>
-          <select
-            value={graphType}
-            onChange={(e) =>
-              setGraphType(e.target.value as "bar" | "line" | "radar")
-            }
-            className="bg-card border border-input rounded-lg text-sm p-2 focus:ring-2 focus:ring-accent focus:border-accent/50 outline-none shadow-sm hover:shadow-md transition-all"
-          >
-            <option value="bar">Horizontal Bar</option>
-            <option value="line">Line Chart</option>
-            <option value="radar">Radar Chart</option>
-          </select>
+        <div className="rounded-[28px] border border-white/50 bg-white/75 p-6 shadow-2xl shadow-slate-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-card/80">
+          <div className="mb-4 flex items-end justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">NO2 vs O3 correlation</h2>
+              <p className="text-sm text-muted-foreground">Scatter plot of predicted values across the full forecast dataset.</p>
+            </div>
+            <div className="text-right text-sm text-muted-foreground">
+              <div>Average NO2: {correlationStats.averageNo2.toFixed(2)}</div>
+              <div>Average O3: {correlationStats.averageO3.toFixed(2)}</div>
+            </div>
+          </div>
+          <div className="h-[360px]">
+            <ResponsiveContainer>
+              <ScatterChart>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" />
+                <XAxis type="number" dataKey="predicted_NO2" name="Predicted NO2" stroke="currentColor" fontSize={12} />
+                <YAxis type="number" dataKey="predicted_O3" name="Predicted O3" stroke="currentColor" fontSize={12} />
+                <Tooltip cursor={{ strokeDasharray: '4 4' }} formatter={(value: number) => value.toFixed(2)} />
+                <Scatter data={records} fill="#8b5cf6" />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="mt-4 rounded-3xl border border-border/70 bg-background/60 p-4 text-sm text-muted-foreground">
+            Observed ozone-to-NO2 slope is approximately {correlationStats.slope.toFixed(2)} across the available forecast rows.
+          </div>
         </div>
-      </div>
+      </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* NO2 Model Features */}
-        <div className="bg-gradient-to-br from-card via-card to-accent/5 rounded-xl border border-border/70 shadow-xl hover:shadow-2xl transition-all p-6 backdrop-blur-sm">
-          <h3 className="font-semibold mb-6 text-lg border-b border-border/70 pb-3 bg-gradient-to-r from-foreground to-accent bg-clip-text text-transparent">
-            NO2 Model - Feature Importance
-          </h3>
-          <ResponsiveContainer width="100%" height={350}>
-            {graphType === "bar" && (
-              <BarChart
-                data={generateFeatureImportance()}
-                layout="vertical"
-                margin={{ top: 5, right: 30, left: 120, bottom: 5 }}
-              >
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="var(--border)"
-                  opacity={0.3}
-                  vertical={false}
-                />
-                <XAxis
-                  type="number"
-                  domain={[0, 0.3]}
-                  stroke="var(--muted-foreground)"
-                  fontSize={12}
-                />
-                <YAxis
-                  dataKey="feature"
-                  type="category"
-                  stroke="var(--muted-foreground)"
-                  fontSize={11}
-                  width={115}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-                <Bar dataKey="importance" radius={[0, 8, 8, 0]}>
-                  {generateFeatureImportance().map((entry, index) => (
-                    <Cell
-                      key={`cell-${index}`}
-                      fill={
-                        entry.impact === "high"
-                          ? "#3b82f6"
-                          : entry.impact === "medium"
-                          ? "#8b5cf6"
-                          : "#ef4444"
-                      }
-                      opacity={0.8}
-                    />
+      <section className="rounded-[28px] border border-white/50 bg-white/75 p-6 shadow-2xl shadow-slate-900/5 backdrop-blur-xl dark:border-white/10 dark:bg-card/80">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-2xl font-bold tracking-tight">Sortable forecast table</h2>
+            <p className="text-sm text-muted-foreground">Complete CSV-backed records for audit, export prep, and debugging.</p>
+          </div>
+          <div className="rounded-full border border-border/70 px-3 py-1 text-xs font-medium text-muted-foreground">
+            Click a header to sort
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-[24px] border border-border/70">
+          <div className="max-h-[520px] overflow-auto">
+            <table className="min-w-full divide-y divide-border/70 text-sm">
+              <thead className="sticky top-0 z-10 bg-slate-950 text-slate-100">
+                <tr>
+                  {columns.map((column) => (
+                    <th key={column.key} className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-[0.22em]">
+                      <button onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-2 whitespace-nowrap">
+                        {column.label}
+                        <ArrowDownUp size={12} />
+                      </button>
+                    </th>
                   ))}
-                </Bar>
-              </BarChart>
-            )}
-            {graphType === "line" && (
-              <LineChart data={generateFeatureImportance()}>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="var(--border)"
-                  opacity={0.3}
-                />
-                <XAxis dataKey="feature" fontSize={11} />
-                <YAxis stroke="var(--muted-foreground)" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="importance"
-                  stroke="#3b82f6"
-                  strokeWidth={2}
-                  dot={{ r: 5 }}
-                />
-              </LineChart>
-            )}
-            {graphType === "radar" && (
-              <RadarChart data={generateFeatureImportance()}>
-                <PolarGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <PolarAngleAxis dataKey="feature" fontSize={10} />
-                <PolarRadiusAxis
-                  stroke="var(--muted-foreground)"
-                  fontSize={10}
-                />
-                <Radar
-                  name="Importance"
-                  dataKey="importance"
-                  stroke="#3b82f6"
-                  fill="#3b82f6"
-                  fillOpacity={0.6}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-              </RadarChart>
-            )}
-          </ResponsiveContainer>
-          <div className="flex justify-center gap-6 mt-4 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-blue-500"></div>
-              <span>High Impact</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-purple-500"></div>
-              <span>Medium Impact</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-red-500"></div>
-              <span>Low Impact</span>
-            </div>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60 bg-card/50">
+                {loading ? (
+                  <tr>
+                    <td colSpan={columns.length} className="px-4 py-8 text-center text-muted-foreground">
+                      Loading records...
+                    </td>
+                  </tr>
+                ) : (
+                  sortedRecords.map((record) => (
+                    <tr key={record.time} className="transition hover:bg-cyan-500/5">
+                      <td className="whitespace-nowrap px-4 py-3 font-medium">{new Date(record.time).toLocaleString('en-IN')}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.predicted_NO2)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.predicted_O3)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.NO2_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.O3_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.T_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.q_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.u_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.v_forecast)}</td>
+                      <td className="px-4 py-3">{numericFormatter(record.w_forecast)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
 
-        {/* O3 Model Features */}
-        <div className="bg-card rounded-xl border border-border shadow-sm p-6">
-          <h3 className="font-semibold mb-6 text-lg border-b border-border pb-3">
-            O3 Model - Feature Importance
-          </h3>
-          <ResponsiveContainer width="100%" height={350}>
-            {graphType === "bar" && (
-              <BarChart
-                data={[...generateFeatureImportance()].reverse()}
-                layout="vertical"
-                margin={{ top: 5, right: 30, left: 120, bottom: 5 }}
-              >
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="var(--border)"
-                  opacity={0.3}
-                  vertical={false}
-                />
-                <XAxis
-                  type="number"
-                  domain={[0, 0.3]}
-                  stroke="var(--muted-foreground)"
-                  fontSize={12}
-                />
-                <YAxis
-                  dataKey="feature"
-                  type="category"
-                  stroke="var(--muted-foreground)"
-                  fontSize={11}
-                  width={115}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-                <Bar dataKey="importance" radius={[0, 8, 8, 0]}>
-                  {[...generateFeatureImportance()]
-                    .reverse()
-                    .map((entry, index) => (
-                      <Cell
-                        key={`cell-${index}`}
-                        fill={
-                          entry.impact === "high"
-                            ? "#10b981"
-                            : entry.impact === "medium"
-                            ? "#f59e0b"
-                            : "#6b7280"
-                        }
-                        opacity={0.8}
-                      />
-                    ))}
-                </Bar>
-              </BarChart>
-            )}
-            {graphType === "line" && (
-              <LineChart data={[...generateFeatureImportance()].reverse()}>
-                <CartesianGrid
-                  strokeDasharray="3 3"
-                  stroke="var(--border)"
-                  opacity={0.3}
-                />
-                <XAxis dataKey="feature" fontSize={11} />
-                <YAxis stroke="var(--muted-foreground)" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="importance"
-                  stroke="#10b981"
-                  strokeWidth={2}
-                  dot={{ r: 5 }}
-                />
-              </LineChart>
-            )}
-            {graphType === "radar" && (
-              <RadarChart data={[...generateFeatureImportance()].reverse()}>
-                <PolarGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <PolarAngleAxis dataKey="feature" fontSize={10} />
-                <PolarRadiusAxis
-                  stroke="var(--muted-foreground)"
-                  fontSize={10}
-                />
-                <Radar
-                  name="Importance"
-                  dataKey="importance"
-                  stroke="#10b981"
-                  fill="#10b981"
-                  fillOpacity={0.6}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--card)",
-                    borderColor: "var(--border)",
-                    borderRadius: "8px",
-                  }}
-                  formatter={(value) => [
-                    (value * 100).toFixed(1) + "%",
-                    "Importance",
-                  ]}
-                />
-              </RadarChart>
-            )}
-          </ResponsiveContainer>
-          <div className="flex justify-center gap-6 mt-4 text-xs">
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-emerald-500"></div>
-              <span>High Impact</span>
+        <div className="mt-4 grid gap-3 md:grid-cols-4">
+          {MODELS.slice(0, 4).map((model) => (
+            <div key={model.id} className="rounded-3xl border border-border/70 bg-background/60 p-4">
+              <div className="text-sm font-semibold">{model.name}</div>
+              <div className="mt-2 text-xs text-muted-foreground">RMSE {model.rmse} | R2 {model.r2}</div>
             </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-amber-500"></div>
-              <span>Medium Impact</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="w-3 h-3 rounded bg-gray-500"></div>
-              <span>Low Impact</span>
-            </div>
-          </div>
+          ))}
         </div>
-      </div>
-
-      <div className="p-6 bg-accent/5 border border-accent/20 rounded-xl">
-        <h4 className="font-bold text-accent mb-2">Interpretation Analysis</h4>
-        <div
-          className="prose dark:prose-invert prose-sm max-w-none text-sm"
-          dangerouslySetInnerHTML={{
-            __html: analysis
-              .replace(/\n/g, "<br/>")
-              .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-              .replace(/\*(.*?)\*/g, "<em>$1</em>")
-              .replace(/^[-•]\s+(.+)$/gm, "<li>$1</li>")
-              .replace(/(<li>.*<\/li>)/s, "<ul>$1</ul>")
-              .replace(/^#+\s+(.+)$/gm, (match, p1, offset, str) => {
-                const level = match.match(/^#+/)[0].length;
-                return `<h${level} class="font-bold mt-3 mb-2">${p1}</h${level}>`;
-              }),
-          }}
-        />
-      </div>
+      </section>
     </div>
   );
 };

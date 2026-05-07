@@ -1,7 +1,6 @@
 
 import { GoogleGenAI } from "@google/genai";
 import { PipelineSchema, Node } from "../types";
-import { buildPipelinePrompt, sanitizeNodePositions } from "../utils/pipelineLogic";
 import { generateChartData } from "../constants";
 
 // --- SERVER-SIDE SIMULATION ---
@@ -73,44 +72,7 @@ export const chatWithGemini = async (message: string, context: string): Promise<
 
 // --- MOCK ENDPOINT: /api/v1/pipeline/generate ---
 export const generateFeaturePipeline = async (prompt: string, existingNodes: Node[] = []): Promise<PipelineSchema | null> => {
-  const ai = getClient();
-  if (!ai) throw new Error("API Key missing");
-
-  // 1. Construct the strictly structured prompt using the logic utility
-  const systemInstruction = buildPipelinePrompt(existingNodes, prompt);
-
-  try {
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      config: { 
-        responseMimeType: 'application/json',
-        temperature: 0.1 // Very low temp for strict schema compliance
-      },
-      contents: systemInstruction
-    });
-    
-    const text = response.text;
-    if (!text) return null;
-    
-    const result = JSON.parse(text);
-    
-    // 2. Backend Validation Layer (Simplified)
-    if (!result.nodes || !Array.isArray(result.nodes)) return null;
-    
-    // 3. Logic Layer: Sanitize positions to grid
-    const sanitizedNodes = sanitizeNodePositions(result.nodes);
-
-    return {
-      ...result,
-      nodes: sanitizedNodes,
-      metadata: {
-        ...result.metadata,
-        generated_at: new Date().toISOString()
-      }
-    } as PipelineSchema;
-
-  } catch (error) {
-    console.error("Pipeline Gen Error:", error);
-    return null;
-  }
+  void prompt;
+  void existingNodes;
+  return null;
 };
